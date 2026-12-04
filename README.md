@@ -11,6 +11,16 @@ Current product direction is documented here:
 - `docs/architecture.md` (system architecture and module boundaries)
 - `docs/implementation_roadmap.md` (next implementation phases with concrete deliverables)
 
+## Reliability review (December 2026)
+
+The repository now includes signed device sessions, expiring private-room invitations,
+WebSocket membership checks, scoped task mutations, durable snooze preferences,
+room-switch race protection, an actionable overview, and a source-based web build.
+
+Read `docs/industrialization_review_2026-12-04.md` for verified checks, limitations,
+and the required migration of previously unsigned identities. Do not deploy this
+identity change over existing users without planning the ownership migration.
+
 ## What Is Working Today
 
 - Real-time collaborative channels (`Salons`) with WebSocket updates.
@@ -57,6 +67,7 @@ hackit-mvp/
 cd backend
 npm ci
 cp .env.example .env
+# Set MONGODB_URI, GEMINI_API_KEY and a stable SESSION_SECRET in .env.
 npm run dev
 ```
 
@@ -65,7 +76,7 @@ npm run dev
 ```bash
 cd frontend_flutter
 flutter pub get
-flutter run -d chrome --web-port 8080
+flutter run -d chrome --web-port 8080 --dart-define=API_BASE_URL=http://localhost:3000
 ```
 
 Secrets and environment setup:
@@ -84,6 +95,18 @@ cd backend && npm run test:coverage
 cd frontend_flutter && flutter analyze
 cd frontend_flutter && flutter test -r compact
 ```
+
+## Full local validation
+
+Use Node 22.16.0 and Flutter 3.35.7. `npm run quality:local:strict` runs backend
+lint/tests and the complete active Flutter suite with blocking analysis.
+
+```bash
+API_BASE_URL=https://your-backend.example npm run build:web
+```
+
+`/health` is liveness; `/ready` verifies database connectivity and AI configuration.
+External API correctness and real multi-user workflows still require staging QA.
 
 ## Deployment Notes
 

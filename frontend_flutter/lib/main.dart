@@ -79,9 +79,20 @@ class _MyAppState extends State<MyApp> {
             theme: AppTheme.lightTheme,
             darkTheme: AppTheme.darkTheme,
             themeMode: themeProvider.themeMode,
-            home: ProjectService.isOnboarded
-                ? const RootTabs()
-                : _OnboardingWrapper(),
+            onGenerateInitialRoutes: (initialRoute) => [
+              MaterialPageRoute(
+                settings: RouteSettings(name: initialRoute),
+                builder: (_) => ProjectService.isOnboarded
+                    ? const RootTabs()
+                    : _OnboardingWrapper(),
+              ),
+            ],
+            onGenerateRoute: (settings) => MaterialPageRoute(
+              settings: settings,
+              builder: (_) => ProjectService.isOnboarded
+                  ? const RootTabs()
+                  : _OnboardingWrapper(),
+            ),
           );
         },
       ),
@@ -106,4 +117,3 @@ class _OnboardingWrapperState extends State<_OnboardingWrapper> {
     );
   }
 }
-

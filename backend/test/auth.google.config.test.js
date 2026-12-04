@@ -59,7 +59,7 @@ await test('GET /auth/google redirects to auth-success guest flow', async (t) =>
   assert.match(String(res.headers.location || ''), /\/auth-success\?userId=.+&mode=guest/);
 });
 
-await test('GET /api/me returns no-auth status', async (t) => {
+await test('GET /api/me reports device-session mode', async (t) => {
   const app = createApp();
   const { server, port } = await startServer(app);
   t.after(() => server.close());
@@ -67,5 +67,5 @@ await test('GET /api/me returns no-auth status', async (t) => {
   const res = await request({ port, path: '/api/me' });
   assert.equal(res.status, 200);
   assert.equal(res.data.ok, true);
-  assert.equal(res.data.auth, 'disabled');
+  assert.equal(res.data.auth, 'device-session');
 });

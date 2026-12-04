@@ -2,6 +2,7 @@
 // Deprecated persistence import removed. Use Mongoose models instead.
 import { randomBytes } from 'crypto';
 
+
 import axios from 'axios';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -9,6 +10,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import morgan from 'morgan';
 
+import { issueSession, requestIdentity, validateSessionConfiguration } from './services/session.js';
 import { getFeatureFlags } from './config/featureFlags.js';
 import Room from './models/Room.js';
 import roomsRouter from './routes/rooms.js';
@@ -26,6 +28,7 @@ const dynamicImport = (moduleName) => Function('m', 'return import(m)')(moduleNa
 
 dotenv.config({ quiet: true });
 
+validateSessionConfiguration();
 const featureFlags = getFeatureFlags();
 
 function mapStatusToErrorCode(statusCode) {
@@ -47,7 +50,6 @@ app.use(cors({
     : true,
   credentials: true
 }));
-app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '1mb' }));
 app.use((req, res, next) => {
   const incomingRequestId = String(req.headers['x-request-id'] || '').trim();
   const isValidIncoming = /^[A-Za-z0-9._-]{6,128}$/.test(incomingRequestId);
@@ -107,6 +109,7 @@ app.use((req, res, next) => {
   });
   next();
 });
+app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '1mb' }));
 // Rate limiter with Redis support (distributed) and in-memory fallback
 const rateLimit = {};
 const REDIS_URL = process.env.REDIS_URL;
@@ -182,12 +185,23 @@ app.locals.simpleRateLimit = simpleRateLimit;
 if (process.env.NODE_ENV && process.env.NODE_ENV !== "test") {
   app.use(morgan("dev"));
 }
+app.post('/api/session', async (req, res) => {
+  const limit = await checkRateLimit(`session:${req.ip}`, 20);
+  if (!limit.allowed) return res.status(429).json({ error: 'Too many sessions' });
+  try {
+    const bearer = String(req.headers.authorization || '').replace(/^Bearer /, '');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ ok: true, ...issueSession(bearer || undefined) });
+  } catch {
+    return res.status(401).json({ error: 'Session expired. Start a new session.', code: 'SESSION_EXPIRED' });
+  }
+});
 app.get('/api/me', (req, res) => {
   return res.json({
     ok: true,
-    auth: 'disabled',
+    auth: 'device-session',
     user: {
-      id: req.headers['x-user-id'] || 'anonymous',
+      id: (() => { try { return requestIdentity(req); } catch { return null; } })(),
       isAnonymous: true,
     },
   });
@@ -1354,6 +1368,13 @@ async function generateWithGemini(prompt, maxOutputTokens = 256, options = {}) {
   }
 }
 
+app.get('/ready', (_req, res) => {
+  const database = mongoose.connection.readyState === 1;
+  const ai = Boolean(process.env.GEMINI_API_KEY);
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(database && ai ? 200 : 503).json({ ok: database && ai, database, ai });
+});
+
 app.get("/health", (_req, res) => {
   const mockDefault = process.env.YT_API_KEY ? "false" : "true";
   const mock = (process.env.MOCK_MODE || mockDefault) === "true";
@@ -2196,6 +2217,11 @@ app.use('/api/rooms', roomsRouter);
 // Uses gemini-2.0-flash-lite (30 RPM free tier) with up to 2 retries on 429.
 app.post('/api/ai/chat', async (req, res) => {
   try {
+    let userId;
+    try { userId = requestIdentity(req); } catch { return res.status(401).json({ error: 'Session required' }); }
+    if (!userId) return res.status(401).json({ error: 'Session required' });
+    const limit = await checkRateLimit(`copilot:${userId}`, 20);
+    if (!limit.allowed) return res.status(429).json({ error: 'Too many requests' });
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const rawMessage = typeof body.message === 'string' ? body.message : '';
     const message = rawMessage.trim();

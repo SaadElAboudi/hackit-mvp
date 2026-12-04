@@ -94,6 +94,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
               const _SectionTitle('Identité'),
               const SizedBox(height: 12),
+              const Text('Identifiant de cet appareil', style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              SelectableText(ProjectService.currentUserId ?? 'Session non initialisée'),
+              const SizedBox(height: 8),
+              const Text('Conservez cet identifiant pour demander une invitation ou un transfert d’accès au responsable de votre salon.'),
+              const SizedBox(height: 12),
               TextField(
                 controller: _nameCtrl,
                 textCapitalization: TextCapitalization.words,

@@ -77,4 +77,5 @@ const RoomSchema = new mongoose.Schema(
     { timestamps: true }
 );
 
+RoomSchema.index({ 'members.userId': 1, lastActivityAt: -1 });
 export default mongoose.model('Room', RoomSchema);

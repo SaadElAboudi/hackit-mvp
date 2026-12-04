@@ -31,6 +31,7 @@ class _InboxScreenState extends State<InboxScreen> {
 
   List<Map<String, dynamic>> _items = [];
   bool _isLoading = true;
+  int _loadGeneration = 0;
   String? _error;
   String _selectedFilter = 'all';
   String? _nextCursor;
@@ -74,6 +75,7 @@ class _InboxScreenState extends State<InboxScreen> {
   }
 
   Future<void> _loadInbox({required bool reset, String? roomId}) async {
+    final generation = ++_loadGeneration;
     if (reset) {
       setState(() {
         _isLoading = true;
@@ -100,14 +102,18 @@ class _InboxScreenState extends State<InboxScreen> {
               .toList() ??
           <Map<String, dynamic>>[];
 
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
-        _items = reset ? fetched : [..._items, ...fetched];
+        _items = reset
+            ? fetched
+            : {
+                for (final item in [..._items, ...fetched]) item['id']: item
+              }.values.toList();
         _nextCursor = response['nextCursor'] as String?;
         _isLoading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _isLoading = false;
         _error = 'Echec du chargement de la boite: $e';

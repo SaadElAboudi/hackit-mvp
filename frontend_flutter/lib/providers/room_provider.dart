@@ -18,6 +18,14 @@ class RoomProvider extends ChangeNotifier {
   }) _logFeedbackSignal;
   final Set<String> _feedbackFailedMessageIds = <String>{};
   Future<bool>? _ensureRoomFuture;
+  Future<void>? _loadRoomsFuture;
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   int _roomLoadToken = 0;
 
   RoomProvider({
@@ -116,9 +124,15 @@ class RoomProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> loadRooms({bool force = false}) async {
-    if (loadingRooms) return;
-    if (!force && rooms.isNotEmpty) return;
+  Future<void> loadRooms({bool force = false}) {
+    if (_loadRoomsFuture != null) return _loadRoomsFuture!;
+    if (!force && rooms.isNotEmpty) return Future.value();
+    return _loadRoomsFuture = _loadRooms().whenComplete(() {
+      _loadRoomsFuture = null;
+    });
+  }
+
+  Future<void> _loadRooms() async {
     loadingRooms = true;
     roomsError = null;
     notifyListeners();
@@ -159,9 +173,9 @@ class RoomProvider extends ChangeNotifier {
       {bool createIfMissing = false}) async {
     if (currentRoom != null) return true;
 
-    if (rooms.isEmpty && !loadingRooms) {
-      await loadRooms();
-    }
+    if (rooms.isEmpty) await loadRooms();
+    // An unavailable backend must never be treated as an empty workspace.
+    if (roomsError != null || _disposed) return false;
 
     if (currentRoom != null) return true;
 
@@ -201,13 +215,15 @@ class RoomProvider extends ChangeNotifier {
       notifyListeners();
       return room;
     } catch (e) {
+      actionError = _errorMessage(e);
+      notifyListeners();
       return null;
     }
   }
 
-  Future<Room?> joinRoomById(String roomId) async {
+  Future<Room?> joinRoomById(String roomId, {String? token}) async {
     try {
-      final room = await _svc.joinRoom(roomId);
+      final room = await _svc.joinRoom(roomId, token: token);
       final idx = rooms.indexWhere((r) => r.id == room.id);
       if (idx >= 0) {
         rooms[idx] = room;
@@ -339,15 +355,20 @@ class RoomProvider extends ChangeNotifier {
 
   String? get myUserId => ProjectService.currentUserId;
 
+  bool _isLatestRoomToken(int token) => !_disposed && _roomLoadToken == token;
+
   bool _isActiveRoomLoad(int token, String roomId) {
-    return _roomLoadToken == token && currentRoom?.id == roomId;
+    return !_disposed && _roomLoadToken == token && currentRoom?.id == roomId;
   }
 
   Future<void> openRoom(Room room) async {
     debugPrint('$_tag openRoom: ${room.id} ("${room.name}")');
     final loadToken = ++_roomLoadToken;
     // Close previous WS subscription
+    final previousRoomId = currentRoom?.id;
     await _wsSub?.cancel();
+    if (!_isLatestRoomToken(loadToken)) return;
+    if (previousRoomId != null) _svc.unsubscribeFromRoom(previousRoomId);
     _wsSub = null;
     aiThinking = false;
     wsReconnecting = false;
@@ -363,6 +384,13 @@ class RoomProvider extends ChangeNotifier {
     slackIntegration = null;
     notionIntegration = null;
     executionPulse = null;
+    decisionPack = null;
+    decisionPackAggregate = null;
+    decisionPackReadiness = null;
+    feedbackDigest = null;
+    lastDecisionPackShare = null;
+    sendingMessage = false;
+    sendError = null;
     messagesError = null;
     loadingMessages = true;
     loadingIntegrations = false;
@@ -396,9 +424,16 @@ class RoomProvider extends ChangeNotifier {
       }
     }
 
+    if (!_isActiveRoomLoad(loadToken, room.id)) return;
     // Subscribe to WS
     final stream = _svc.subscribeToRoom(room.id);
-    _wsSub = stream.listen(_onWsEvent);
+    _wsSub = stream.listen((event) {
+      if (_isActiveRoomLoad(loadToken, room.id)) _onWsEvent(event);
+    }, onError: (Object error) {
+      if (!_isActiveRoomLoad(loadToken, room.id)) return;
+      messagesError = _errorMessage(error);
+      notifyListeners();
+    });
 
     unawaited(_loadRoomSecondaryContext(room.id, loadToken));
   }
@@ -462,9 +497,43 @@ class RoomProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> _resyncAfterReconnect() async {
+    final room = currentRoom;
+    if (room == null) return;
+    final token = _roomLoadToken;
+    try {
+      final result = await _svc.getMessages(room.id);
+      final taskList = await _svc.listTasks(room.id);
+      final decisionList = await _svc.listDecisions(room.id);
+      if (!_isActiveRoomLoad(token, room.id)) return;
+      messages = {for (final message in [...messages, ...result.messages]) message.id: message}.values.toList()
+        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      tasks = taskList;
+      decisions = decisionList;
+      notifyListeners();
+    } catch (error) {
+      if (!_isActiveRoomLoad(token, room.id)) return;
+      messagesError = _errorMessage(error);
+      notifyListeners();
+    }
+  }
+
   void _onWsEvent(WsRoomEvent event) {
+    if (event.raw['type'] == 'task_updated' && event.raw['task'] is Map) {
+      final task = WorkspaceTask.fromJson(
+          Map<String, dynamic>.from(event.raw['task'] as Map));
+      final index = tasks.indexWhere((item) => item.id == task.id);
+      if (index < 0) {
+        tasks.add(task);
+      } else {
+        tasks[index] = task;
+      }
+      notifyListeners();
+      return;
+    }
     switch (event.type) {
       case WsRoomEventType.joined:
+        if (wsReconnecting) unawaited(_resyncAfterReconnect());
         wsReconnecting = false;
         aiThinking = false;
         notifyListeners();
@@ -477,16 +546,6 @@ class RoomProvider extends ChangeNotifier {
         final tempId = event.raw['message']?['tempId']?.toString();
         if (tempId != null) {
           messages.removeWhere((m) => m.id == tempId);
-        }
-
-        // The sender receives their own message via the HTTP response in
-        // sendMessage(). Silently ignore the WS echo so there is never a
-        // race between the two paths. We still update in-place if HTTP has
-        // already placed the message in the list (no-op otherwise).
-        if (!msg.isAI && myUserId != null && msg.senderId == myUserId) {
-          final idx = messages.indexWhere((m) => m.id == msg.id);
-          if (idx >= 0) messages[idx] = msg;
-          return; // do NOT notifyListeners — HTTP will do it
         }
 
         // Messages from other participants and AI: add or update in-place.
@@ -633,42 +692,38 @@ class RoomProvider extends ChangeNotifier {
 
   Future<bool> sendMessage(String content, {String? displayName}) async {
     final room = currentRoom;
-    if (room == null) return false;
-
+    if (room == null || sendingMessage || content.trim().isEmpty) return false;
+    final token = _roomLoadToken;
     sendingMessage = true;
     sendError = null;
+    final command = RegExp(
+            r'(@ia\b|^/(doc|mission|search|decide|brief|share)\b)',
+            caseSensitive: false)
+        .hasMatch(content);
+    if (command) aiThinking = true;
     notifyListeners();
-
     try {
       final saved =
           await _svc.sendMessage(room.id, content, displayName: displayName);
-
-      // Add the confirmed message. Own messages are excluded from the WS
-      // broadcast handler, so this is the sole place they enter the list.
-      messages.add(saved);
-
-      // Shared AI commands should show the thinking indicator immediately.
-      const cmdRe =
-          r'(@ia\b|^/doc\b|^/mission\b|^/search\b|^/decide\b|^/brief\b|^/share\b)';
-      final cmdMatch = RegExp(cmdRe, caseSensitive: false).firstMatch(content);
-      if (cmdMatch != null) {
-        aiThinking = true;
-        // opt-in telemetry: log which command was used
-        final cmd = cmdMatch.group(0) ?? 'unknown';
-        unawaited(AnalyticsManager().logFeatureUsed(
-          feature: 'ai_command',
-          parameters: {'command': cmd.trim()},
-        ));
+      if (!_isActiveRoomLoad(token, room.id)) return true;
+      final index = messages.indexWhere((message) => message.id == saved.id);
+      if (index < 0) {
+        messages.add(saved);
+      } else {
+        messages[index] = saved;
       }
-
-      sendingMessage = false;
-      notifyListeners();
       return true;
     } catch (e) {
-      sendError = _errorMessage(e);
-      sendingMessage = false;
-      notifyListeners();
+      if (_isActiveRoomLoad(token, room.id)) {
+        sendError = _errorMessage(e);
+        if (command) aiThinking = false;
+      }
       return false;
+    } finally {
+      if (_isActiveRoomLoad(token, room.id)) {
+        sendingMessage = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -1635,6 +1690,9 @@ class RoomProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _roomLoadToken++;
+    if (currentRoom != null) _svc.unsubscribeFromRoom(currentRoom!.id);
     _wsSub?.cancel();
     super.dispose();
   }

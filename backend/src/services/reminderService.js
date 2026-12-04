@@ -6,23 +6,12 @@
  * - due_soon_owner: task assigned to user and due within 2 hours
  * - blocked_owner: task assigned to user and blocked for >= 1 day
  *
- * Snooze is stored in-memory for MVP.
+ * Snooze is persisted per room and user with automatic expiry.
  */
 
 import WorkspaceTask from '../models/WorkspaceTask.js';
 
-const snoozeStore = new Map();
-
-function getSnoozeKey(roomId, userId, reminderId) {
-    return `${roomId}:${userId}:${reminderId}`;
-}
-
-function isSnoozed(roomId, userId, reminderId, now) {
-    const key = getSnoozeKey(roomId, userId, reminderId);
-    const until = snoozeStore.get(key);
-    if (!until) return false;
-    return new Date(until).getTime() > now.getTime();
-}
+import { activeSnoozes, saveSnooze } from './workSnooze.js';
 
 function urgencyToSeverity(score) {
     if (score >= 90) return 'critical';
@@ -44,6 +33,7 @@ export async function generateReminderCards(roomId, userId) {
         .lean()
         .exec();
 
+    const snoozed = await activeSnoozes(roomId, userId, 'reminder', now);
     const reminders = [];
 
     for (const task of tasks) {
@@ -57,7 +47,7 @@ export async function generateReminderCards(roomId, userId) {
                 const overdueHours = Math.max(1, Math.floor(overdueMs / oneHourMs));
                 const severity = urgencyToSeverity(70 + Math.min(30, Math.floor(overdueHours / 4)));
                 const reminderId = `reminder-overdue-${task._id}`;
-                if (!isSnoozed(roomId, userId, reminderId, now)) {
+                if (!snoozed.has(reminderId)) {
                     reminders.push({
                         id: reminderId,
                         taskId: task._id.toString(),
@@ -76,7 +66,7 @@ export async function generateReminderCards(roomId, userId) {
                     const minsLeft = Math.max(1, Math.floor(diffMs / (60 * 1000)));
                     const severity = minsLeft <= 30 ? 'high' : 'medium';
                     const reminderId = `reminder-dueSoon-${task._id}`;
-                    if (!isSnoozed(roomId, userId, reminderId, now)) {
+                    if (!snoozed.has(reminderId)) {
                         reminders.push({
                             id: reminderId,
                             taskId: task._id.toString(),
@@ -100,7 +90,7 @@ export async function generateReminderCards(roomId, userId) {
                 const blockedDays = Math.max(1, Math.floor(blockedMs / oneDayMs));
                 const severity = blockedDays >= 3 ? 'high' : 'medium';
                 const reminderId = `reminder-blocked-${task._id}`;
-                if (!isSnoozed(roomId, userId, reminderId, now)) {
+                if (!snoozed.has(reminderId)) {
                     reminders.push({
                         id: reminderId,
                         taskId: task._id.toString(),
@@ -123,15 +113,14 @@ export async function generateReminderCards(roomId, userId) {
     return reminders.slice(0, 5);
 }
 
-export function snoozeReminder(roomId, userId, reminderId, snoozeMinutes = 60) {
+export async function snoozeReminder(roomId, userId, reminderId, snoozeMinutes = 60) {
     const minutes = Number(snoozeMinutes);
     const safeMinutes = Number.isFinite(minutes)
         ? Math.max(5, Math.min(24 * 60, Math.floor(minutes)))
         : 60;
 
     const snoozedUntil = new Date(Date.now() + safeMinutes * 60 * 1000).toISOString();
-    const key = getSnoozeKey(roomId, userId, reminderId);
-    snoozeStore.set(key, snoozedUntil);
+    await saveSnooze(roomId, userId, 'reminder', reminderId, new Date(snoozedUntil));
 
     return {
         ok: true,

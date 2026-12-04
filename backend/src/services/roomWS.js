@@ -32,7 +32,10 @@
  *     { type: 'error',     reason }
  */
 
+import Room from '../models/Room.js';
 import { observeWsFanout } from '../utils/observability.js';
+
+import { verifySession, legacyIdentityAllowed } from './session.js';
 
 /** @type {Map<string, Set<WebSocket>>} roomId → active sockets */
 const rooms = new Map();
@@ -67,9 +70,16 @@ export function handleRoomConnection(ws, req) {
       return;
     }
 
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+      _send(ws, { type: 'error', reason: 'Object frame required' });
+      return;
+    }
     switch (msg.type) {
       case 'join':
-        _handleJoin(ws, roomId, msg.userId, msg.displayName);
+        void _handleJoin(ws, roomId, msg).catch(() => {
+          _send(ws, { type: 'error', reason: 'Unable to join room' });
+          ws.close(4003, 'Access denied');
+        });
         break;
       case 'ping':
         _send(ws, { type: 'pong' });
@@ -85,7 +95,25 @@ export function handleRoomConnection(ws, req) {
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
 
-function _handleJoin(ws, roomId, userId, _displayName) {
+async function _handleJoin(ws, roomId, msg) {
+  // Repeated join frames cannot switch the identity of an existing socket.
+  const state = meta.get(ws);
+  if (!state || state.joining || state.userId) return;
+  state.joining = true;
+  let userId;
+  try {
+    userId = legacyIdentityAllowed() ? msg.userId : verifySession(msg.token);
+    if (!legacyIdentityAllowed()) {
+      const room = await Room.findById(roomId).select('members').lean();
+      if (!room?.members?.some(member => member.userId === userId)) throw new Error('Not a member');
+    }
+  } catch {
+    _send(ws, { type: 'error', reason: 'Valid membership and session required' });
+    ws.close(4003, 'Access denied');
+    return;
+  }
+  // A database lookup can finish after the client disconnects.
+  if (ws.readyState !== 1 || !meta.has(ws)) return;
   if (!userId) {
     _send(ws, { type: 'error', reason: 'userId required' });
     return;
@@ -113,9 +141,9 @@ function _leave(ws) {
 function _broadcastPresence(roomId) {
   const sockets = rooms.get(roomId);
   if (!sockets) return;
-  const userIds = [...sockets]
+  const userIds = [...new Set([...sockets]
     .map((s) => meta.get(s)?.userId)
-    .filter(Boolean);
+    .filter(Boolean))];
   _broadcast(roomId, { type: 'presence', roomId, userIds });
   _broadcast(roomId, { type: 'presence.updated', roomId, userIds });
 }
@@ -240,4 +268,17 @@ export function getOnlineUserIds(roomId) {
   return [...sockets]
     .map((s) => meta.get(s)?.userId)
     .filter(Boolean);
+}
+
+export function broadcastRoomTaskUpdated(roomId, task) {
+  _broadcast(roomId, { type: 'task_updated', roomId, task });
+}
+
+/** Revoke live access immediately after a member is removed. */
+export function disconnectRoomUser(roomId, userId) {
+  for (const ws of [...(rooms.get(roomId) || [])]) {
+    if (meta.get(ws)?.userId !== userId) continue;
+    _leave(ws);
+    ws.close(4003, 'Membership revoked');
+  }
 }

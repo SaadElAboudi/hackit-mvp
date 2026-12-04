@@ -27,6 +27,7 @@ import { WebSocketServer } from 'ws';
 
 import { observeWsFanout } from '../utils/observability.js';
 
+import { legacyIdentityAllowed } from './session.js';
 import { handleRoomConnection } from './roomWS.js';
 
 /** @type {Map<string, Set<WebSocket>>} threadId → set of connected sockets */
@@ -42,12 +43,29 @@ const meta = new WeakMap();
  * @param {import('http').Server} httpServer
  */
 export function attachWebSocketServer(httpServer) {
-  const wss = new WebSocketServer({ server: httpServer, path: undefined });
+  const wss = new WebSocketServer({ server: httpServer, path: undefined, maxPayload: 64 * 1024 });
 
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (ws.isAlive === false) { ws.terminate(); continue; }
+      ws.isAlive = false;
+      ws.ping();
+    }
+  }, 30000);
+  heartbeat.unref();
+  wss.on('close', () => clearInterval(heartbeat));
+  httpServer.on('close', () => wss.close());
   wss.on('connection', (ws, req) => {
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
     // Route /ws/rooms/ to the Salons WebSocket handler
     if (req.url?.startsWith('/ws/rooms/')) {
       handleRoomConnection(ws, req);
+      return;
+    }
+
+    if (!legacyIdentityAllowed()) {
+      ws.close(4001, 'Legacy thread endpoint disabled');
       return;
     }
 
@@ -71,6 +89,10 @@ export function attachWebSocketServer(httpServer) {
         return;
       }
 
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+        _send(ws, { type: 'error', reason: 'Object frame required' });
+        return;
+      }
       switch (msg.type) {
         case 'join':
           _handleJoin(ws, threadId, msg.userId);

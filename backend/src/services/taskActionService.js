@@ -11,7 +11,7 @@
 
 import WorkspaceTask from '../models/WorkspaceTask.js';
 
-import { broadcastRoomMessage } from './roomWS.js';
+import { broadcastRoomTaskUpdated } from './roomWS.js';
 
 /**
  * Mark a task as done.
@@ -21,25 +21,18 @@ import { broadcastRoomMessage } from './roomWS.js';
  * @returns {Promise<WorkspaceTask>}
  */
 export async function markTaskDone(roomId, taskId, userId) {
-    const task = await WorkspaceTask.findByIdAndUpdate(
-        taskId,
+    const task = await WorkspaceTask.findOneAndUpdate(
+        { _id: taskId, roomId },
         {
             status: 'done',
             lastUpdatedBy: userId,
         },
-        { new: true }
+        { new: true, runValidators: true }
     ).exec();
 
     if (task) {
         // Broadcast state change via WebSocket
-        broadcastRoomMessage(roomId, {
-            type: 'task_updated',
-            taskId: task._id.toString(),
-            status: task.status,
-            title: task.title,
-            userId,
-            timestamp: new Date().toISOString(),
-        });
+        broadcastRoomTaskUpdated(roomId, task);
     }
 
     return task;
@@ -55,25 +48,17 @@ export async function markTaskDone(roomId, taskId, userId) {
  */
 export async function deferTask(roomId, taskId, deferUntil, userId) {
     const deferDate = new Date(deferUntil);
-    const task = await WorkspaceTask.findByIdAndUpdate(
-        taskId,
+    const task = await WorkspaceTask.findOneAndUpdate(
+        { _id: taskId, roomId },
         {
             dueDate: deferDate,
             lastUpdatedBy: userId,
         },
-        { new: true }
+        { new: true, runValidators: true }
     ).exec();
 
     if (task) {
-        broadcastRoomMessage(roomId, {
-            type: 'task_updated',
-            taskId: task._id.toString(),
-            dueDate: task.dueDate,
-            title: task.title,
-            action: 'deferred',
-            userId,
-            timestamp: new Date().toISOString(),
-        });
+        broadcastRoomTaskUpdated(roomId, task);
     }
 
     return task;
@@ -89,27 +74,18 @@ export async function deferTask(roomId, taskId, deferUntil, userId) {
  * @returns {Promise<WorkspaceTask>}
  */
 export async function reassignTask(roomId, taskId, newOwnerId, newOwnerName, userId) {
-    const task = await WorkspaceTask.findByIdAndUpdate(
-        taskId,
+    const task = await WorkspaceTask.findOneAndUpdate(
+        { _id: taskId, roomId },
         {
             ownerId: newOwnerId,
             ownerName: newOwnerName,
             lastUpdatedBy: userId,
         },
-        { new: true }
+        { new: true, runValidators: true }
     ).exec();
 
     if (task) {
-        broadcastRoomMessage(roomId, {
-            type: 'task_updated',
-            taskId: task._id.toString(),
-            ownerId: task.ownerId,
-            ownerName: task.ownerName,
-            title: task.title,
-            action: 'reassigned',
-            userId,
-            timestamp: new Date().toISOString(),
-        });
+        broadcastRoomTaskUpdated(roomId, task);
     }
 
     return task;
@@ -131,24 +107,17 @@ export async function updateTaskPriority(roomId, taskId, priority, userId) {
         throw new Error(`Invalid priority: ${priority}`);
     }
 
-    const task = await WorkspaceTask.findByIdAndUpdate(
-        taskId,
+    const task = await WorkspaceTask.findOneAndUpdate(
+        { _id: taskId, roomId },
         {
+            priority,
             lastUpdatedBy: userId,
         },
-        { new: true }
+        { new: true, runValidators: true }
     ).exec();
 
     if (task) {
-        broadcastRoomMessage(roomId, {
-            type: 'task_updated',
-            taskId: task._id.toString(),
-            priority,
-            title: task.title,
-            action: 'priority_updated',
-            userId,
-            timestamp: new Date().toISOString(),
-        });
+        broadcastRoomTaskUpdated(roomId, task);
     }
 
     return task;
@@ -164,46 +133,15 @@ export async function updateTaskPriority(roomId, taskId, priority, userId) {
  * @returns {Promise<object>} - { taskId, noteId, note, author }
  */
 export async function addTaskNote(roomId, taskId, note, userId, userName) {
-    // For MVP, notes are appended to task description with author/timestamp.
-    // Future: create dedicated TaskNote model.
-    const timestamp = new Date().toISOString();
-    const noteEntry = `[${timestamp}] ${userName}: ${note}`;
-
-    const task = await WorkspaceTask.findById(taskId).exec();
-    if (!task) {
-        throw new Error('Task not found');
-    }
-
-    const updatedDescription = task.description
-        ? `${task.description}\n\n${noteEntry}`
-        : noteEntry;
-
-    const updatedTask = await WorkspaceTask.findByIdAndUpdate(
-        taskId,
-        {
-            description: updatedDescription,
-            lastUpdatedBy: userId,
-        },
-        { new: true }
+    const task = await WorkspaceTask.findOneAndUpdate(
+        { _id: taskId, roomId },
+        { $push: { notes: { text: note, authorId: userId, authorName: userName, createdAt: new Date() } },
+          $set: { lastUpdatedBy: userId } },
+        { new: true, runValidators: true }
     ).exec();
-
-    if (updatedTask) {
-        broadcastRoomMessage(roomId, {
-            type: 'task_updated',
-            taskId: updatedTask._id.toString(),
-            title: updatedTask.title,
-            action: 'note_added',
-            noteAuthor: userName,
-            userId,
-            timestamp,
-        });
-    }
-
-    return {
-        taskId: updatedTask._id.toString(),
-        noting: noteEntry,
-        author: userName,
-    };
+    if (!task) return null;
+    broadcastRoomTaskUpdated(roomId, task);
+    return task;
 }
 
 /**

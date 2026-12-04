@@ -15,7 +15,7 @@ class RootTabs extends StatefulWidget {
 }
 
 class _RootTabsState extends State<RootTabs> {
-  int _selectedIndex = 0;
+  int _selectedIndex = Uri.base.fragment.contains('/invite/') ? 2 : 0;
   late final List<Widget?> _loadedTabs;
 
   void _goToTab(int index) {
@@ -36,9 +36,12 @@ class _RootTabsState extends State<RootTabs> {
 
       if (!mounted) return;
 
-      final hasRoom = await prov.ensureCurrentRoom(createIfMissing: true);
+      final hasRoom = await prov.ensureCurrentRoom(createIfMissing: false);
 
-      if (mounted && !hasRoom && _selectedIndex == 0) {
+      if (mounted &&
+          !hasRoom &&
+          prov.roomsError == null &&
+          _selectedIndex == 0) {
         setState(() {
           _selectedIndex = 2;
           _loadedTabs[_selectedIndex] = _buildTab(_selectedIndex);
@@ -68,62 +71,97 @@ class _RootTabsState extends State<RootTabs> {
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      body: IndexedStack(
-        index: _selectedIndex,
-        children: List<Widget>.generate(3, (index) {
-          return _loadedTabs[index] ?? const SizedBox.shrink();
-        }),
-      ),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.45)),
-            boxShadow: [
-              BoxShadow(
-                color: scheme.shadow.withValues(alpha: 0.08),
-                blurRadius: 20,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(22),
-            child: NavigationBar(
-              height: 72,
-              selectedIndex: _selectedIndex,
-              labelBehavior:
-                  NavigationDestinationLabelBehavior.onlyShowSelected,
-              onDestinationSelected: (index) {
-                setState(() {
-                  _selectedIndex = index;
-                  _loadedTabs[index] ??= _buildTab(index);
-                });
-              },
-              destinations: const [
-                NavigationDestination(
+      body: Row(children: [
+        if (MediaQuery.sizeOf(context).width >= 1000) ...[
+          NavigationRail(
+            selectedIndex: _selectedIndex,
+            onDestinationSelected: _goToTab,
+            labelType: NavigationRailLabelType.all,
+            leading: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Text('H',
+                    style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w900,
+                        color: scheme.primary))),
+            destinations: const [
+              NavigationRailDestination(
                   icon: Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home_rounded),
-                  label: 'Accueil',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.playlist_add_check_circle_outlined),
-                  selectedIcon: Icon(Icons.playlist_add_check_circle),
-                  label: 'Priorites',
-                ),
-                NavigationDestination(
+                  selectedIcon: Icon(Icons.home),
+                  label: Text('Accueil')),
+              NavigationRailDestination(
+                  icon: Icon(Icons.today_outlined),
+                  selectedIcon: Icon(Icons.today),
+                  label: Text('Priorités')),
+              NavigationRailDestination(
                   icon: Icon(Icons.forum_outlined),
                   selectedIcon: Icon(Icons.forum),
-                  label: 'Salons',
-                ),
-              ],
-            ),
+                  label: Text('Salons')),
+            ],
           ),
-        ),
-      ),
+          const VerticalDivider(width: 1),
+        ],
+        Expanded(
+          child: IndexedStack(
+            index: _selectedIndex,
+            children: List<Widget>.generate(3, (index) {
+              return _loadedTabs[index] ?? const SizedBox.shrink();
+            }),
+          ),
+        )
+      ]),
+      bottomNavigationBar: MediaQuery.sizeOf(context).width >= 1000
+          ? null
+          : SafeArea(
+              top: false,
+              child: Container(
+                margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                      color: scheme.outlineVariant.withValues(alpha: 0.45)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: scheme.shadow.withValues(alpha: 0.08),
+                      blurRadius: 20,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(22),
+                  child: NavigationBar(
+                    height: 72,
+                    selectedIndex: _selectedIndex,
+                    labelBehavior:
+                        NavigationDestinationLabelBehavior.onlyShowSelected,
+                    onDestinationSelected: (index) {
+                      setState(() {
+                        _selectedIndex = index;
+                        _loadedTabs[index] ??= _buildTab(index);
+                      });
+                    },
+                    destinations: const [
+                      NavigationDestination(
+                        icon: Icon(Icons.home_outlined),
+                        selectedIcon: Icon(Icons.home_rounded),
+                        label: 'Accueil',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.playlist_add_check_circle_outlined),
+                        selectedIcon: Icon(Icons.playlist_add_check_circle),
+                        label: 'Priorités',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.forum_outlined),
+                        selectedIcon: Icon(Icons.forum),
+                        label: 'Salons',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
     );
   }
 }
