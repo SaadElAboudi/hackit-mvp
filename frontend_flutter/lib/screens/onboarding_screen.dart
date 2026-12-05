@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/project_service.dart';
+import 'account_screen.dart';
 
 /// First-launch onboarding: collect the display name only.
 class OnboardingScreen extends StatefulWidget {
@@ -105,12 +106,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       onFieldSubmitted: (_) => _submit(),
                     ),
                     const SizedBox(height: 28),
+                    FilledButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AccountScreen(onComplete: widget.onComplete))), icon: const Icon(Icons.person_outline), label: const Text('Créer un compte ou me connecter')),
+                    const SizedBox(height: 12),
                     SizedBox(
                       width: double.infinity,
                       height: 50,
                       child: FilledButton(
                         onPressed: _submit,
-                        child: const Text('Accéder à mes salons'),
+                        child: const Text('Essayer sans compte'),
                       ),
                     ),
                   ],

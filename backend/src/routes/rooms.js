@@ -8,6 +8,7 @@
 import express from 'express';
 import mongoose from 'mongoose';
 
+import { requestIdentity, issueInvite, verifyInvite, legacyIdentityAllowed } from '../services/session.js';
 import ArtifactVersion from '../models/ArtifactVersion.js';
 import Room from '../models/Room.js';
 import RoomArtifact from '../models/RoomArtifact.js';
@@ -45,8 +46,11 @@ import {
 import { generateNudgeCandidates, recordNudgeInteraction } from '../services/nudgeService.js';
 import { logEvent, computeDESProxy, generateDailySnapshot } from '../services/desInstrumentationService.js';
 import { generateReminderCards, snoozeReminder } from '../services/reminderService.js';
+import { activeSnoozes, saveSnooze } from '../services/workSnooze.js';
 import {
     broadcastRoomChallenge,
+    broadcastRoomTaskUpdated,
+    disconnectRoomUser,
     broadcastCommentCreated,
     broadcastCommentResolved,
     broadcastPageBlockUpdated,
@@ -108,6 +112,8 @@ import DOMAIN_TEMPLATES, {
     resolveTemplateVariant,
 } from '../config/domainTemplates.js';
 
+import meetingsRouter from './meetings.js';
+
 const router = express.Router();
 const APP_BASE_URL =
     process.env.APP_BASE_URL || 'https://saadelaboudi.github.io/hackit-mvp';
@@ -119,17 +125,22 @@ router.use((req, res, next) => {
             .json({ error: 'Database not available. Set MONGODB_URI on the server.' });
     }
 
-    const userId = String(req.headers['x-user-id'] || '').trim();
+    let userId;
+    try { userId = requestIdentity(req); } catch {
+        return res.status(401).json({ error: 'Valid session required' });
+    }
     if (!userId) {
         return res.status(401).json({ error: 'x-user-id header required' });
     }
 
     req.userId = userId;
     req.displayName =
-        String(req.headers['x-display-name'] || '').trim() ||
+        req.authAccount?.displayName || String(req.headers['x-display-name'] || '').trim() ||
         `User_${userId.slice(-6)}`;
     next();
 });
+
+router.use('/:id/meetings', meetingsRouter);
 
 function isRoomMember(room, userId) {
     return room.members.some((member) => member.userId === userId);
@@ -188,6 +199,10 @@ function roomResponse(room) {
     const json = room.toObject ? room.toObject() : room;
     return {
         ...json,
+        integrations: Object.fromEntries(Object.entries(json.integrations || {}).map(([key, value]) => {
+            const { botToken: _botToken, apiToken: _apiToken, ...safe } = value || {};
+            return [key, safe];
+        })),
         lastActivityAt: json.lastActivityAt || json.updatedAt,
     };
 }
@@ -821,8 +836,8 @@ async function executeDecisionExtraction(req, res, next, { missionIdOverride = '
 
             try {
                 const llmText = await generateWithGemini(prompt, 1400, {
-                    model: 'models/gemini-2.0-flash-lite',
-                    preferModels: ['models/gemini-2.0-flash-lite', 'models/gemini-2.0-flash'],
+                    model: 'models/gemini-3.5-flash-lite',
+                    preferModels: ['models/gemini-3.5-flash-lite', 'models/gemini-3.6-flash'],
                     timeoutMs: 25000,
                     temperature: 0.25,
                     maxAttemptsPerModel: 2,
@@ -981,7 +996,7 @@ router.get('/', async (req, res) => {
         const rooms = await Room.find({ 'members.userId': req.userId })
             .sort({ lastActivityAt: -1, updatedAt: -1 })
             .lean();
-        res.json({ rooms });
+        res.json({ rooms: rooms.map(roomResponse) });
     } catch (err) {
         console.error('[rooms] list error:', err);
         res.status(500).json({ error: 'Internal server error' });
@@ -1537,9 +1552,10 @@ router.get('/:id/messages', async (req, res) => {
         }
 
         const messages = await RoomMessage.find({ roomId: req.params.id })
-            .sort({ createdAt: 1 })
+            .sort({ createdAt: -1, _id: -1 })
             .limit(150)
             .lean();
+        messages.reverse();
 
         res.json({ messages, room: roomResponse(room) });
     } catch (err) {
@@ -2395,6 +2411,7 @@ router.post('/:id/decisions/:decisionId/convert', validateBody(validateConvertDe
         room.lastActivityAt = new Date();
         await room.save();
 
+        for (const task of createdTasks) broadcastRoomTaskUpdated(req.params.id, workspaceTaskSummary(task));
         res.status(201).json({
             decision: workspaceDecisionSummary(decision),
             tasks: createdTasks.map((task) => workspaceTaskSummary(task)),
@@ -2665,6 +2682,9 @@ router.get('/:id/inbox', async (req, res, next) => {
             })),
         ];
 
+        const snoozed = await activeSnoozes(req.params.id, req.userId, 'inbox');
+        items = items.filter(item => !snoozed.has(item.id));
+
         if (filter === 'mine') {
             items = items.filter((item) => item.ownerId === req.userId);
         } else if (filter === 'team') {
@@ -2795,6 +2815,7 @@ router.post('/:id/inbox/:itemId/convert-to-task', validateBody(validateConvertIn
             timestamp: new Date().toISOString(),
         });
 
+        broadcastRoomTaskUpdated(req.params.id, workspaceTaskSummary(task));
         res.status(201).json({ ok: true, task: workspaceTaskSummary(task), existing: false });
     } catch (err) {
         next(err);
@@ -2806,7 +2827,6 @@ router.post('/:id/inbox/:itemId/convert-to-task', validateBody(validateConvertIn
  * Snooze an inbox item for N minutes (in-memory, per-user).
  * Body: { snoozeMinutes, sourceType }
  */
-const _inboxSnoozeStore = new Map(); // key: `${userId}:${itemId}` => ISO expiry
 
 router.post('/:id/inbox/:itemId/snooze', validateBody(validateSnoozeInboxItemPayload), async (req, res, next) => {
     try {
@@ -2823,10 +2843,9 @@ router.post('/:id/inbox/:itemId/snooze', validateBody(validateSnoozeInboxItemPay
         });
         if (!itemId) return;
         const sourceType = String(req.body?.sourceType || 'unknown').trim();
-        const key = `${req.userId}:${itemId}`;
         const snoozeUntil = new Date(Date.now() + snoozeMinutes * 60_000).toISOString();
 
-        _inboxSnoozeStore.set(key, snoozeUntil);
+        await saveSnooze(req.params.id, req.userId, 'inbox', itemId, new Date(snoozeUntil));
 
         logEvent('inbox_item_snoozed', {
             userId: req.userId,
@@ -2966,11 +2985,14 @@ router.post('/:id/tasks/:taskId/action', validateBody(validateTaskActionPayload)
                 break;
 
             case 'reassign':
+                if (!room.members.some(member => member.userId === action.newOwnerId)) {
+                    return res.status(400).json({ error: 'Le responsable doit être membre du salon.' });
+                }
                 result = await reassignTask(
                     req.params.id,
                     taskId,
                     action.newOwnerId,
-                    action.newOwnerName,
+                    room.members.find(member => member.userId === action.newOwnerId).displayName,
                     req.userId
                 );
                 break;
@@ -2993,6 +3015,7 @@ router.post('/:id/tasks/:taskId/action', validateBody(validateTaskActionPayload)
                 return res.status(400).json({ error: `Unknown action type: ${action.type}` });
         }
 
+        if (!result) return res.status(404).json({ error: 'Task not found in this room' });
         res.json({
             ok: true,
             action: action.type,
@@ -3100,7 +3123,7 @@ router.post('/:id/reminders/:reminderId/snooze', validateBody(validateReminderSn
         });
         if (!reminderId) return;
 
-        const result = snoozeReminder(
+        const result = await snoozeReminder(
             req.params.id,
             req.userId,
             reminderId,
@@ -3431,6 +3454,7 @@ router.post(
             room.lastActivityAt = new Date();
             await room.save();
 
+            broadcastRoomTaskUpdated(req.params.id, workspaceTaskSummary(task));
             res.status(201).json({ task: workspaceTaskSummary(task) });
         } catch (err) {
             next(err);
@@ -3488,6 +3512,7 @@ router.patch('/:id/tasks/:taskId', validateBody(validateUpdateWorkspaceTaskPaylo
         room.lastActivityAt = new Date();
         await room.save();
 
+        broadcastRoomTaskUpdated(req.params.id, workspaceTaskSummary(task));
         res.json({ task: workspaceTaskSummary(task) });
     } catch (err) {
         next(err);
@@ -3674,11 +3699,14 @@ router.delete('/:id/members/:uid', async (req, res) => {
             return res.status(400).json({ error: 'Cannot remove the last member' });
         }
 
-        room.members = room.members.filter(
-            (member) => member.userId !== req.params.uid
-        );
+        const remaining = room.members.filter(member => member.userId !== req.params.uid);
+        if (!remaining.some(member => member.role === 'owner')) {
+            return res.status(400).json({ error: 'Assign another owner before removing the last owner' });
+        }
+        room.members = remaining;
         room.lastActivityAt = new Date();
         await room.save();
+        disconnectRoomUser(req.params.id, req.params.uid);
 
         res.json({ room: roomResponse(room) });
     } catch (err) {
@@ -3697,6 +3725,10 @@ router.post('/:id/join', validateBody(validateEmptyBody), async (req, res) => {
         if (!room) return;
 
         const alreadyMember = room.members.some((member) => member.userId === req.userId);
+        if (!alreadyMember && room.visibility !== 'public' && !legacyIdentityAllowed()
+            && !verifyInvite(req.query.token, req.params.id)) {
+            return res.status(403).json({ error: 'A valid invitation is required' });
+        }
         if (!alreadyMember) {
             room.members.push({
                 userId: req.userId,
@@ -3722,7 +3754,8 @@ router.get('/:id/invite', async (req, res) => {
             return res.status(403).json({ error: 'Not a member of this room' });
         }
 
-        const link = `${APP_BASE_URL}/#/invite/${req.params.id}`;
+        const token = issueInvite(req.params.id);
+        const link = `${APP_BASE_URL}/#/invite/${req.params.id}?token=${encodeURIComponent(token)}`;
         res.json({ link, roomName: room.name });
     } catch (err) {
         console.error('[rooms] invite error:', err);

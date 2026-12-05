@@ -2,7 +2,7 @@
   "name": "hackit-mvp",
   "version": "1.0.0",
   "private": true,
-  "description": "Hackit MVP monorepo — Flutter web frontend + Node.js backend",
+  "description": "Hackit MVP monorepo \u2014 Flutter web frontend + Node.js backend",
   "engines": {
     "node": ">=20.0.0"
   },
@@ -10,9 +10,10 @@
     "test": "cd backend && npm test",
     "test:coverage": "cd backend && npm run test:coverage",
     "lint": "cd backend && npm run lint",
-    "quality:local": "cd backend && npm test -- test/observability.test.js && cd ../frontend_flutter && flutter test test/screens/salons_screen_recommended_channel_test.dart test/screens/artifact_review_screen_test.dart test/screens/room_tasks_screen_test.dart",
-    "quality:local:strict": "npm run lint && npm run quality:local",
-    "quality:local:fast": "cd backend && npm test -- test/observability.test.js && cd ../frontend_flutter && flutter test test/screens/salons_screen_recommended_channel_test.dart"
+    "quality:local": "npm run lint && npm test && cd frontend_flutter && flutter analyze && flutter test",
+    "quality:local:strict": "npm run quality:local",
+    "quality:local:fast": "cd backend && npm test -- test/observability.test.js && cd ../frontend_flutter && flutter test test/screens/salons_screen_recommended_channel_test.dart",
+    "build:web": "bash scripts/build-web.sh"
   },
   "devDependencies": {
     "jest": "^29.2.1"

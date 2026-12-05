@@ -64,11 +64,13 @@ class RoomService {
   // ── Auth headers ─────────────────────────────────────────────────────────────
 
   Future<Map<String, String>> _headers({String? displayName}) async {
+    await ProjectService.ensureSession();
     final userId = await _resolveUserId();
     return {
       'Content-Type': 'application/json',
       'x-user-id': userId,
-      if (displayName != null) 'x-display-name': displayName,
+      'Authorization': 'Bearer ${ProjectService.sessionToken}',
+      if ((displayName ?? ProjectService.currentDisplayName) != null) 'x-display-name': displayName ?? ProjectService.currentDisplayName!,
     };
   }
 
@@ -289,8 +291,10 @@ class RoomService {
     return r['link'] as String;
   }
 
-  Future<Room> joinRoom(String roomId) async {
-    final r = await _post('/api/rooms/$roomId/join', const {});
+  Future<Room> joinRoom(String roomId, {String? token}) async {
+    final query =
+        token == null ? '' : '?token=${Uri.encodeQueryComponent(token)}';
+    final r = await _post('/api/rooms/$roomId/join$query', const {});
     return Room.fromJson(r['room'] as Map<String, dynamic>);
   }
 
@@ -808,6 +812,7 @@ class RoomService {
   final Map<String, StreamController<WsRoomEvent>> _controllers = {};
   final Map<String, Timer> _timers = {};
   final Map<String, int> _reconnectAttempts = {};
+  final Map<String, Timer> _reconnectTimers = {};
   final Map<String, String> _wsUserIds = {};
 
   /// Subscribe to live events for [roomId].
@@ -821,9 +826,13 @@ class RoomService {
     _controllers[roomId] = controller;
     _reconnectAttempts[roomId] = 0;
 
-    _resolveUserId().then((uid) {
+    ProjectService.ensureSession().then((_) => _resolveUserId()).then((uid) {
+      if (!_controllers.containsKey(roomId)) return;
       _wsUserIds[roomId] = uid;
       _connectWs(roomId);
+    }).catchError((Object error) {
+      _controllers[roomId]?.addError(error);
+      _scheduleReconnect(roomId);
     });
 
     // Keepalive ping every 25 s
@@ -836,6 +845,7 @@ class RoomService {
 
   void _connectWs(String roomId) {
     if (!_controllers.containsKey(roomId)) return;
+    _reconnectTimers.remove(roomId)?.cancel();
     final userId = _wsUserIds[roomId];
     if (userId == null) return;
 
@@ -855,11 +865,13 @@ class RoomService {
           'roomId': roomId,
           'userId': userId,
           'displayName': ProjectService.currentDisplayName,
+          'token': ProjectService.sessionToken,
         }),
       );
 
       channel.stream.listen(
         (raw) {
+          if (!identical(_channels[roomId], channel)) return;
           _reconnectAttempts[roomId] = 0; // reset backoff on any received frame
           debugPrint(
               '$_svcTag WS frame received room=$roomId: ${raw.toString().substring(0, raw.toString().length.clamp(0, 120))}');
@@ -869,11 +881,13 @@ class RoomService {
           } catch (_) {}
         },
         onDone: () {
+          if (!identical(_channels[roomId], channel)) return;
           debugPrint(
               '$_svcTag WS closed (onDone) room=$roomId → scheduling reconnect');
           _scheduleReconnect(roomId);
         },
         onError: (e) {
+          if (!identical(_channels[roomId], channel)) return;
           debugPrint(
               '$_svcTag WS error room=$roomId: $e → scheduling reconnect');
           _scheduleReconnect(roomId);
@@ -892,7 +906,8 @@ class RoomService {
 
     final attempt = _reconnectAttempts[roomId] ?? 0;
     _reconnectAttempts[roomId] = attempt + 1;
-    final delay = Duration(seconds: min(30, 1 << attempt)); // 1,2,4,8,16,30 s
+    final delay =
+        Duration(seconds: min(30, 1 << min(attempt, 5))); // 1,2,4,8,16,30 s
 
     debugPrint(
         '$_svcTag WS scheduleReconnect room=$roomId attempt=$attempt delay=${delay.inSeconds}s');
@@ -904,12 +919,14 @@ class RoomService {
       ),
     );
 
-    Future.delayed(delay, () {
+    _reconnectTimers.remove(roomId)?.cancel();
+    _reconnectTimers[roomId] = Timer(delay, () {
       if (_controllers.containsKey(roomId)) _connectWs(roomId);
     });
   }
 
   void unsubscribeFromRoom(String roomId) {
+    _reconnectTimers.remove(roomId)?.cancel();
     _timers.remove(roomId)?.cancel();
     _channels.remove(roomId)?.sink.close();
     _controllers.remove(roomId)?.close();

@@ -144,7 +144,10 @@ class _SalonsScreenState extends State<SalonsScreen> {
     if (roomId == null || roomId.isEmpty) return;
 
     _inviteHandled = true;
-    final room = await prov.joinRoomById(roomId);
+    final fragment = Uri.tryParse(uri.fragment);
+    final token =
+        fragment?.queryParameters['token'] ?? uri.queryParameters['token'];
+    final room = await prov.joinRoomById(roomId, token: token);
     if (!mounted) return;
 
     if (room == null) {

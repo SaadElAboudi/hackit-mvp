@@ -1,4 +1,4 @@
-import cron from 'node-cron';
+import { schedule } from 'node-cron';
 
 import RoomWeeklyDigest from '../models/roomWeeklyDigest.js';
 import Room from '../models/Room.js';
@@ -88,7 +88,7 @@ function buildWeeklyDigestTemplate(digestData) {
  */
 function scheduleWeeklyDigest() {
     // Cron: "0 9 * * 1" = Monday, 9:00 AM
-    cron.schedule('0 9 * * 1', async () => {
+    schedule('0 9 * * 1', async () => {
         console.log('[WeeklyDigest] Starting scheduled digest generation...');
 
         try {

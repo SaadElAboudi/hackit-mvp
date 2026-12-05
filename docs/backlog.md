@@ -1,6 +1,6 @@
 # Unified Product Backlog (Single Source of Truth)
 
-Last updated: 2026-05-05
+Last updated: 2026-12-05
 
 This file is the only prioritized backlog reference for product, engineering, and release planning.
 
@@ -117,9 +117,9 @@ Reference execution plan: `docs/productivity_absolute_backlog_2026-05-05.md`
 | BL-020 | Security audit + privacy policy update | [ ] | P1 | A/B | High | M | Compliance and risk reduction |
 | BL-021 | My Day cockpit (daily execution center) | [~] | P0 | E | High | M | E1 delivered (API/UI/actions/nudges/reminders); production hardening + E2 extensions pending |
 | BL-022 | Unified Work Inbox | [~] | P0 | E | High | M/L | E2-01/02 inbox API+UI, E2-03 convert-to-task, E2-04 snooze+SLA report shipped (commits ab7af10, e7169a8) |
-| BL-023 | Meeting Copilot (decisions to tasks) | [ ] | P0 | E | High | M/L | Primary KPI: decision-to-task conversion |
+| BL-023 | Meeting Copilot (decisions to tasks) | [~] | P0 | E | High | M/L | Primary KPI: decision-to-task conversion |
 | BL-024 | Auto follow-up engine (nudges + escalation) | [~] | P0 | E | High | M | In-app nudges/reminders/snooze shipped; escalation policies and external channels pending |
-| BL-025 | Copilot action library (role templates) | [ ] | P1 | E | Medium | M | Primary KPI: time saved per user |
+| BL-025 | Copilot action library (role templates) | [~] | P1 | E | Medium | M | Primary KPI: time saved per user |
 | BL-026 | Team workload risk detection | [ ] | P1 | E | Medium | M | Primary KPI: blocked task duration |
 | BL-027 | Persona dashboards with action prompts | [ ] | P2 | E | Medium | M | Primary KPI: WAU by role |
 | BL-028 | ROI instrumentation pack | [ ] | P1 | E | High | S/M | Required for adoption proof |
@@ -999,3 +999,7 @@ Each item is considered done only when all are true:
 - Validation report (2026-04-29): `docs/observability_validation_report_2026-04-29.md`
 - Operator playbook: `docs/operator_runtime_playbook.md`
 - Feedback KPI baseline (local): `docs/feedback_kpi_baseline_2026-04-29.md`
+
+## December product workflow delivery
+
+See `docs/product_workflows_2026-12-05.md` for implemented account recovery, reviewed meeting drafts, transactional publication, five document starters and task details. BL-023 and BL-025 remain partially delivered until real-model quality/adoption instrumentation and staging acceptance are confirmed; implemented behavior is not a claim of measured product-market fit.

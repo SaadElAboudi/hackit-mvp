@@ -416,6 +416,8 @@ class WorkspaceTask {
   final String title;
   final String description;
   final String status;
+  final String priority;
+  final List<Map<String, dynamic>> notes;
   final String ownerId;
   final String ownerName;
   final DateTime? dueDate;
@@ -427,6 +429,8 @@ class WorkspaceTask {
     required this.title,
     required this.description,
     required this.status,
+    this.priority = 'medium',
+    this.notes = const [],
     required this.ownerId,
     required this.ownerName,
     required this.dueDate,
@@ -439,6 +443,11 @@ class WorkspaceTask {
         title: j['title']?.toString() ?? '',
         description: j['description']?.toString() ?? '',
         status: j['status']?.toString() ?? 'todo',
+        priority: j['priority']?.toString() ?? 'medium',
+        notes: (j['notes'] as List? ?? [])
+            .whereType<Map>()
+            .map((note) => Map<String, dynamic>.from(note))
+            .toList(),
         ownerId: j['ownerId']?.toString() ?? '',
         ownerName: j['ownerName']?.toString() ?? '',
         dueDate: DateTime.tryParse(j['dueDate']?.toString() ?? ''),

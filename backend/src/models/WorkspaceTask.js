@@ -22,6 +22,8 @@ const WorkspaceTaskSchema = new mongoose.Schema(
             default: 'todo',
             index: true,
         },
+        priority: { type: String, enum: ['low', 'medium', 'high', 'urgent'], default: 'medium' },
+        notes: [{ text: { type: String, maxlength: 2000 }, authorId: String, authorName: String, createdAt: { type: Date, default: Date.now } }],
         ownerId: { type: String, trim: true, maxlength: 120, default: '' },
         ownerName: { type: String, trim: true, maxlength: 120, default: '' },
         dueDate: { type: Date, default: null },

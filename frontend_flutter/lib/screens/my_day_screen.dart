@@ -3,6 +3,9 @@ import 'package:provider/provider.dart';
 
 import '../providers/room_provider.dart';
 import '../services/api_service.dart';
+import '../services/project_service.dart';
+import '../services/room_service.dart';
+import 'task_detail_screen.dart';
 
 /// My Day: Daily execution cockpit showing priorities, blockers, and task status.
 ///
@@ -23,15 +26,25 @@ class _MyDayScreenState extends State<MyDayScreen> {
   final ApiService _apiService = ApiService.create();
   MyDayResponse? _myDay;
   bool _isLoading = true;
+  int _loadGeneration = 0;
+  String? _contextRoomId;
+  bool _initialLoad = true;
   String? _errorMessage;
   String? _lastRequestId;
   List<Map<String, dynamic>> _nudges = [];
   List<Map<String, dynamic>> _reminders = [];
 
   @override
-  void initState() {
-    super.initState();
-    _refreshAll();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final roomId = context.watch<RoomProvider>().currentRoom?.id;
+    if (_initialLoad || roomId != _contextRoomId) {
+      _initialLoad = false;
+      _contextRoomId = roomId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _refreshAll();
+      });
+    }
   }
 
   @override
@@ -41,6 +54,7 @@ class _MyDayScreenState extends State<MyDayScreen> {
   }
 
   Future<void> _refreshAll() async {
+    final generation = ++_loadGeneration;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -49,6 +63,7 @@ class _MyDayScreenState extends State<MyDayScreen> {
     try {
       final prov = context.read<RoomProvider>();
       await prov.ensureCurrentRoom(createIfMissing: false);
+      if (!mounted || generation != _loadGeneration) return;
 
       final roomId = prov.currentRoom?.id;
       if (roomId == null) {
@@ -66,7 +81,7 @@ class _MyDayScreenState extends State<MyDayScreen> {
         _loadRemindersForRoom(roomId),
       ]);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _isLoading = false;
         _errorMessage = 'Echec du chargement de Mes priorites: $e';
@@ -75,11 +90,12 @@ class _MyDayScreenState extends State<MyDayScreen> {
   }
 
   Future<void> _loadMyDayForRoom(String roomId) async {
+    final generation = _loadGeneration;
     try {
       final responseData = await _apiService.getMyDay(roomId);
       final response = MyDayResponse.fromJson(responseData);
 
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
 
       setState(() {
         _myDay = response;
@@ -92,9 +108,10 @@ class _MyDayScreenState extends State<MyDayScreen> {
   }
 
   Future<void> _loadNudgesForRoom(String roomId) async {
+    final generation = _loadGeneration;
     try {
       final nudges = await _apiService.getNudges(roomId);
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() => _nudges = nudges);
     } catch (e) {
       debugPrint('Error loading nudges: $e');
@@ -102,9 +119,10 @@ class _MyDayScreenState extends State<MyDayScreen> {
   }
 
   Future<void> _loadRemindersForRoom(String roomId) async {
+    final generation = _loadGeneration;
     try {
       final reminders = await _apiService.getReminders(roomId);
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() => _reminders = reminders);
     } catch (e) {
       debugPrint('Error loading reminders: $e');
@@ -243,25 +261,34 @@ class _MyDayScreenState extends State<MyDayScreen> {
       return;
     }
 
-    // E1-04: Action handler stub
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Responsable relance (E1-04 pending)')),
-    );
+    final prov = context.read<RoomProvider>();
+    final room = prov.currentRoom;
+    if (room == null) return;
+    final matches = prov.tasks.where((task) => task.id == taskId);
+    if (matches.isEmpty) return;
+    final task = matches.first;
+    final target = task.ownerName.trim().isEmpty ? 'Équipe' : task.ownerName;
+    try {
+      await roomService.sendMessage(room.id,
+          '$target, pouvez-vous faire le point sur « ${task.title} » et signaler un éventuel blocage ?',
+          displayName: ProjectService.currentDisplayName);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Relance envoyée dans le salon')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Relance non envoyée : $error')));
+    }
   }
 
   Future<void> _openContext(String taskId) async {
-    if (taskId.trim().isEmpty) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Contexte indisponible')),
-      );
-      return;
-    }
-
-    // Navigate to task detail screen
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Ouverture du contexte pour la tache $taskId')),
-    );
+    if (taskId.trim().isEmpty) return;
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => TaskDetailScreen(
+            roomId: context.read<RoomProvider>().currentRoom!.id,
+            taskId: taskId)));
+    if (mounted) await _refreshAll();
   }
 
   @override

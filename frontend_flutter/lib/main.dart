@@ -67,23 +67,38 @@ class MyApp extends StatefulWidget {
 class _MyAppState extends State<MyApp> {
   @override
   Widget build(BuildContext context) {
-    return MultiProvider(
-      providers: [
-        ChangeNotifierProvider(create: (_) => ThemeProvider()),
-        ChangeNotifierProvider(create: (_) => RoomProvider()),
-      ],
-      child: Consumer<ThemeProvider>(
-        builder: (context, themeProvider, _) {
-          return MaterialApp(
-            title: 'Hackit',
-            theme: AppTheme.lightTheme,
-            darkTheme: AppTheme.darkTheme,
-            themeMode: themeProvider.themeMode,
-            home: ProjectService.isOnboarded
-                ? const RootTabs()
-                : _OnboardingWrapper(),
-          );
-        },
+    return ValueListenableBuilder<int>(
+      valueListenable: ProjectService.identityRevision,
+      builder: (context, revision, _) => MultiProvider(
+        key: ValueKey(revision),
+        providers: [
+          ChangeNotifierProvider(create: (_) => ThemeProvider()),
+          ChangeNotifierProvider(create: (_) => RoomProvider()),
+        ],
+        child: Consumer<ThemeProvider>(
+          builder: (context, themeProvider, _) {
+            return MaterialApp(
+              title: 'Hackit',
+              theme: AppTheme.lightTheme,
+              darkTheme: AppTheme.darkTheme,
+              themeMode: themeProvider.themeMode,
+              onGenerateInitialRoutes: (initialRoute) => [
+                MaterialPageRoute(
+                  settings: RouteSettings(name: initialRoute),
+                  builder: (_) => ProjectService.isOnboarded
+                      ? const RootTabs()
+                      : _OnboardingWrapper(),
+                ),
+              ],
+              onGenerateRoute: (settings) => MaterialPageRoute(
+                settings: settings,
+                builder: (_) => ProjectService.isOnboarded
+                    ? const RootTabs()
+                    : _OnboardingWrapper(),
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -106,4 +121,3 @@ class _OnboardingWrapperState extends State<_OnboardingWrapper> {
     );
   }
 }
-

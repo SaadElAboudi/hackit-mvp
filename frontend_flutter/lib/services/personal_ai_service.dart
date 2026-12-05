@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'api/api_service.dart';
+import 'project_service.dart';
 
 /// Represents a single turn in the AI conversation.
 class AiMessage {
@@ -30,10 +31,14 @@ class PersonalAiService {
       if (systemPrompt != null) 'systemPrompt': systemPrompt,
     };
 
+    await ProjectService.ensureSession();
     final response = await http
         .post(
           Uri.parse(_backendUrl),
-          headers: {'Content-Type': 'application/json'},
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ${ProjectService.sessionToken}'
+          },
           body: jsonEncode(body),
         )
         .timeout(const Duration(seconds: 35));

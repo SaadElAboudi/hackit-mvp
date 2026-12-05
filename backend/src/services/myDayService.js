@@ -13,7 +13,7 @@ import WorkspaceTask from '../models/WorkspaceTask.js';
  * Factors: overdue, blocked, age, dependencies (stub).
  */
 function computeRiskScore(task, now = new Date()) {
-    let score = 0;
+    let score = ({ low: 0, medium: 10, high: 30, urgent: 60 })[task.priority] || 0;
 
     // Overdue = +50 points
     if (task.dueDate && new Date(task.dueDate) < now) {
@@ -194,6 +194,6 @@ export async function getMyDayStats(roomId, userId) {
         totalBlocked: myDay.blocked.length,
         totalDueToday: myDay.dueToday.length,
         totalWaitingFor: myDay.waitingFor.length,
-        urgentCount: [...myDay.top3, ...myDay.blocked].filter((t) => t.priority === 'urgent').length,
+        urgentCount: [...new Map([...myDay.top3, ...myDay.blocked].map(task => [task.id, task])).values()].filter((t) => t.priority === 'urgent').length,
     };
 }

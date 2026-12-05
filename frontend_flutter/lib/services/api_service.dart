@@ -379,12 +379,14 @@ class ApiService {
     if (ProjectService.currentUserId == null) {
       await ProjectService.init();
     }
+    await ProjectService.ensureSession();
     final userId = (ProjectService.currentUserId ?? '').trim();
     final displayName = (ProjectService.currentDisplayName ?? 'User').trim();
     return {
       'Content-Type': 'application/json',
       'x-user-id': userId,
       'x-display-name': displayName.isEmpty ? 'User' : displayName,
+      'Authorization': 'Bearer ${ProjectService.sessionToken}',
     };
   }
 
