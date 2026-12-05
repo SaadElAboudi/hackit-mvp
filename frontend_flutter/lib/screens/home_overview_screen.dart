@@ -3,7 +3,10 @@ import 'package:provider/provider.dart';
 import '../providers/room_provider.dart';
 import '../services/project_service.dart';
 import 'execution_board_screen.dart';
+import 'task_detail_screen.dart';
 import 'inbox_screen.dart';
+import 'meetings_screen.dart';
+import 'copilot_actions_screen.dart';
 import 'ops_hub_screen.dart';
 
 class HomeOverviewScreen extends StatefulWidget {
@@ -253,10 +256,23 @@ class _HomeOverviewScreenState extends State<HomeOverviewScreen> {
                                       ? 'Responsable à définir'
                                       : task.ownerName),
                                   trailing: const Icon(Icons.chevron_right),
-                                  onTap: () =>
-                                      _open(const ExecutionBoardScreen()),
+                                  onTap: () => _open(TaskDetailScreen(
+                                      roomId: active.id, taskId: task.id)),
                                 )),
                               const SizedBox(height: 24),
+                              _Entry(
+                                  icon: Icons.auto_awesome_outlined,
+                                  title: 'Préparer un livrable',
+                                  subtitle:
+                                      'Brief, synthèse, point client ou passation.',
+                                  onTap: () =>
+                                      _open(const CopilotActionsScreen())),
+                              _Entry(
+                                  icon: Icons.groups_outlined,
+                                  title: 'Transformer une réunion en actions',
+                                  subtitle:
+                                      'Vérifier le compte rendu, attribuer et publier.',
+                                  onTap: () => _open(const MeetingsScreen())),
                               _Entry(
                                   icon: Icons.inbox_outlined,
                                   title: 'Demandes à traiter',

@@ -21,6 +21,14 @@ Read `docs/industrialization_review_2026-12-04.md` for verified checks, limitati
 and the required migration of previously unsigned identities. Do not deploy this
 identity change over existing users without planning the ownership migration.
 
+## Product workflows (December 2026)
+
+- Recoverable accounts preserve guest room membership and support login across devices.
+- Meeting notes become a reviewed draft, then a shared versioned document and linked decisions/tasks through an atomic publication.
+- A deliverable library and task-detail screen connect daily work to actual shared outputs and tracked follow-up.
+
+Usage, security contracts and release limits: `docs/product_workflows_2026-12-05.md`.
+
 ## What Is Working Today
 
 - Real-time collaborative channels (`Salons`) with WebSocket updates.

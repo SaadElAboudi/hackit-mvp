@@ -1,5 +1,7 @@
 # Reliability and usability review — 4 December 2026
 
+Follow-up delivery: `docs/product_workflows_2026-12-05.md` adds recoverable accounts, meeting publication and execution workflows. The limitations below describe this original review snapshot; use the follow-up for current feature contracts.
+
 This review fixes concrete defects found in the repository. It does not certify a production deployment or claim product-market fit.
 
 ## Corrected

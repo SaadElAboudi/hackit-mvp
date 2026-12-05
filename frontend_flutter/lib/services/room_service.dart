@@ -70,7 +70,7 @@ class RoomService {
       'Content-Type': 'application/json',
       'x-user-id': userId,
       'Authorization': 'Bearer ${ProjectService.sessionToken}',
-      if (displayName != null) 'x-display-name': displayName,
+      if ((displayName ?? ProjectService.currentDisplayName) != null) 'x-display-name': displayName ?? ProjectService.currentDisplayName!,
     };
   }
 

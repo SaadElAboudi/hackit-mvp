@@ -5,7 +5,7 @@ import '../providers/room_provider.dart';
 import '../services/api_service.dart';
 import '../services/project_service.dart';
 import '../services/room_service.dart';
-import 'execution_board_screen.dart';
+import 'task_detail_screen.dart';
 
 /// My Day: Daily execution cockpit showing priorities, blockers, and task status.
 ///
@@ -284,8 +284,10 @@ class _MyDayScreenState extends State<MyDayScreen> {
 
   Future<void> _openContext(String taskId) async {
     if (taskId.trim().isEmpty) return;
-    await Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => const ExecutionBoardScreen()));
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => TaskDetailScreen(
+            roomId: context.read<RoomProvider>().currentRoom!.id,
+            taskId: taskId)));
     if (mounted) await _refreshAll();
   }
 

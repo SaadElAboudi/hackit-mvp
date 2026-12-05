@@ -7,6 +7,7 @@ import { WebSocket } from 'ws';
 
 import { createApp } from '../src/index.js';
 import Room from '../src/models/Room.js';
+import Account from '../src/models/Account.js';
 import { issueSession, verifySession, requestIdentity, issueInvite, verifyInvite, validateSessionConfiguration } from '../src/services/session.js';
 import { attachWebSocketServer } from '../src/services/threadRooms.js';
 
@@ -39,6 +40,9 @@ test('production rejects a weak signing secret', () => {
   }
 });
 test('private salons require invitations and redact connector secrets', async (t) => {
+  const originalExists = Account.exists;
+  Account.exists = async () => null;
+  t.after(() => { Account.exists = originalExists; });
   process.env.SIGNED_SESSIONS = 'true';
   t.after(() => delete process.env.SIGNED_SESSIONS);
   const descriptor = Object.getOwnPropertyDescriptor(mongoose.connection, 'readyState');

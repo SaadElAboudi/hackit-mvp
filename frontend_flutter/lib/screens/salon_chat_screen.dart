@@ -91,7 +91,8 @@ class _SalonChatScreenState extends State<SalonChatScreen> {
     _healthTicker?.cancel();
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
-    _roomProvider.closeRoom();
+    // The active room belongs to the application, not this route. Keep its
+    // context and live task updates when returning to the daily overview.
     super.dispose();
   }
 

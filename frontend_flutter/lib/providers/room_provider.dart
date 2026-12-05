@@ -1218,6 +1218,13 @@ class RoomProvider extends ChangeNotifier {
     }
   }
 
+  void applyTaskUpdate(String roomId, WorkspaceTask updated) {
+    if (currentRoom?.id != roomId) return;
+    final index = tasks.indexWhere((task) => task.id == updated.id);
+    if (index < 0) { tasks.add(updated); } else { tasks[index] = updated; }
+    notifyListeners();
+  }
+
   Future<WorkspaceTask?> updateTask(
     WorkspaceTask task, {
     String? title,
@@ -1230,6 +1237,7 @@ class RoomProvider extends ChangeNotifier {
   }) async {
     final room = currentRoom;
     if (room == null) return null;
+    final loadToken = _roomLoadToken;
     actionError = null;
     try {
       final updated = await _svc.updateTask(
@@ -1243,6 +1251,7 @@ class RoomProvider extends ChangeNotifier {
         dueDate: dueDate,
         clearDueDate: clearDueDate,
       );
+      if (!_isActiveRoomLoad(loadToken, room.id)) return updated;
       final idx = tasks.indexWhere((item) => item.id == updated.id);
       if (idx >= 0) {
         tasks[idx] = updated;

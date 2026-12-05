@@ -15,18 +15,22 @@ function secret() {
   return value || developmentSecret;
 }
 export function validateSessionConfiguration() { secret(); }
-export function issueSession(token) {
-  let userId = `u_${randomUUID()}`;
-  if (token) userId = verifySession(token);
-  return { userId, token: jwt.sign({ purpose: 'session' }, secret(), {
+export function issueIdentitySession(userId = `u_${randomUUID()}`, claims = {}) {
+  return { userId, token: jwt.sign({ purpose: 'session', ...claims }, secret(), {
     algorithm: 'HS256', subject: userId, audience: 'hackit', issuer: 'hackit', expiresIn: '30d',
   }) };
 }
-export function verifySession(token) {
+export function issueSession(token) {
+  if (!token) return issueIdentitySession();
+  const claims = readSession(token);
+  return issueIdentitySession(claims.sub, claims.accountId ? { accountId: claims.accountId, version: claims.version } : {});
+}
+export function readSession(token) {
   const data = jwt.verify(token, secret(), { algorithms: ['HS256'], audience: 'hackit', issuer: 'hackit' });
   if (data.purpose !== 'session' || typeof data.sub !== 'string') throw new Error('Invalid session');
-  return data.sub;
+  return data;
 }
+export function verifySession(token) { return readSession(token).sub; }
 export function requestIdentity(req) {
   const auth = String(req.headers.authorization || '');
   if (auth.startsWith('Bearer ')) return verifySession(auth.slice(7));

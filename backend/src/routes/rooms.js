@@ -6,9 +6,9 @@
  */
 
 import express from 'express';
-import { requestIdentity, issueInvite, verifyInvite, legacyIdentityAllowed } from '../services/session.js';
 import mongoose from 'mongoose';
 
+import { requestIdentity, issueInvite, verifyInvite, legacyIdentityAllowed } from '../services/session.js';
 import ArtifactVersion from '../models/ArtifactVersion.js';
 import Room from '../models/Room.js';
 import RoomArtifact from '../models/RoomArtifact.js';
@@ -112,6 +112,8 @@ import DOMAIN_TEMPLATES, {
     resolveTemplateVariant,
 } from '../config/domainTemplates.js';
 
+import meetingsRouter from './meetings.js';
+
 const router = express.Router();
 const APP_BASE_URL =
     process.env.APP_BASE_URL || 'https://saadelaboudi.github.io/hackit-mvp';
@@ -133,10 +135,12 @@ router.use((req, res, next) => {
 
     req.userId = userId;
     req.displayName =
-        String(req.headers['x-display-name'] || '').trim() ||
+        req.authAccount?.displayName || String(req.headers['x-display-name'] || '').trim() ||
         `User_${userId.slice(-6)}`;
     next();
 });
+
+router.use('/:id/meetings', meetingsRouter);
 
 function isRoomMember(room, userId) {
     return room.members.some((member) => member.userId === userId);
@@ -832,8 +836,8 @@ async function executeDecisionExtraction(req, res, next, { missionIdOverride = '
 
             try {
                 const llmText = await generateWithGemini(prompt, 1400, {
-                    model: 'models/gemini-2.0-flash-lite',
-                    preferModels: ['models/gemini-2.0-flash-lite', 'models/gemini-2.0-flash'],
+                    model: 'models/gemini-3.5-flash-lite',
+                    preferModels: ['models/gemini-3.5-flash-lite', 'models/gemini-3.6-flash'],
                     timeoutMs: 25000,
                     temperature: 0.25,
                     maxAttemptsPerModel: 2,
@@ -2981,11 +2985,14 @@ router.post('/:id/tasks/:taskId/action', validateBody(validateTaskActionPayload)
                 break;
 
             case 'reassign':
+                if (!room.members.some(member => member.userId === action.newOwnerId)) {
+                    return res.status(400).json({ error: 'Le responsable doit être membre du salon.' });
+                }
                 result = await reassignTask(
                     req.params.id,
                     taskId,
                     action.newOwnerId,
-                    action.newOwnerName,
+                    room.members.find(member => member.userId === action.newOwnerId).displayName,
                     req.userId
                 );
                 break;

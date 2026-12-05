@@ -1,10 +1,17 @@
+import { StringDecoder } from "node:string_decoder";
+
 import axios from "axios";
 
 /**
  * Service Gemini - Gère toutes les interactions avec l'API Gemini de Google
  */
 
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || "models/gemini-2.0-flash-lite";
+const normalizeModel = value => String(value).startsWith('models/') ? String(value) : `models/${value}`;
+function samplingConfig(model, temperature) {
+  const version = Number(String(model).match(/gemini-(\d+(?:\.\d+)?)/)?.[1] || 0);
+  return version >= 3.5 ? {} : { temperature };
+}
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || "models/gemini-3.5-flash-lite";
 
 const RETRYABLE_NETWORK_CODES = new Set([
   "ECONNRESET",
@@ -114,7 +121,7 @@ export const generateWithGemini = async (prompt, maxOutputTokens = 256, options 
     const isLegacyPalm = /bison/i.test(model);
     const url = isLegacyPalm
       ? `https://generativelanguage.googleapis.com/v1beta2/${model}:generateText?key=${GEMINI_API_KEY}`
-      : `https://generativelanguage.googleapis.com/v1/${model}:generateContent?key=${GEMINI_API_KEY}`;
+      : `https://generativelanguage.googleapis.com/v1beta/${model}:generateContent?key=${GEMINI_API_KEY}`;
 
     const body = isLegacyPalm
       ? {
@@ -131,18 +138,11 @@ export const generateWithGemini = async (prompt, maxOutputTokens = 256, options 
         ],
         generationConfig: {
           maxOutputTokens,
-          temperature,
+          ...samplingConfig(model, temperature),
         },
         ...(systemInstruction
-          ? { system_instruction: { parts: [{ text: systemInstruction }] } }
+          ? { systemInstruction: { parts: [{ text: systemInstruction }] } }
           : {}),
-        // Reduce unexpected safety blocks for benign prompts
-        safetySettings: [
-          { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
-          { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
-          { category: "HARM_CATEGORY_SEXUAL_CONTENT", threshold: "BLOCK_NONE" },
-          { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" },
-        ],
       };
     const parse = (data) => {
       if (/bison/i.test(model)) {
@@ -156,7 +156,7 @@ export const generateWithGemini = async (prompt, maxOutputTokens = 256, options 
       }
       // Try standard v1 shape
       const parts = data?.candidates?.[0]?.content?.parts || [];
-      let text = parts.map((p) => p?.text).filter(Boolean).join("\n").trim();
+      let text = parts.filter(p => !p?.thought).map((p) => p?.text).filter(Boolean).join("\n").trim();
       // Fallbacks for alternate shapes
       if (!text) text = (data?.candidates?.[0]?.text || "").trim();
       if (!text) text = (data?.candidates?.[0]?.output || "").trim();
@@ -173,7 +173,7 @@ export const generateWithGemini = async (prompt, maxOutputTokens = 256, options 
     DEFAULT_MODEL,
   ]
     .map((value) => String(value || "").trim())
-    .filter(Boolean);
+    .filter(Boolean).map(normalizeModel);
 
   for (const model of preferred) {
     if (!tryModels.includes(model)) tryModels.push(model);
@@ -183,20 +183,9 @@ export const generateWithGemini = async (prompt, maxOutputTokens = 256, options 
     }
   }
 
-  // modern defaults
-  for (const candidate of [
-    "models/gemini-2.5-flash",
-    "models/gemini-2.5-pro",
-    "models/gemini-2.0-flash",
-    "models/gemini-2.0-flash-lite",
-    "models/gemini-1.5-flash",
-  ]) {
+  // Stable text models; do not retry retired 1.x/2.0 or PaLM endpoints.
+  for (const candidate of ['models/gemini-3.5-flash-lite', 'models/gemini-3.6-flash']) {
     if (!tryModels.includes(candidate)) tryModels.push(candidate);
-  }
-
-  // legacy fallback if v1 model not available
-  if (!tryModels.includes("models/text-bison-001")) {
-    tryModels.push("models/text-bison-001");
   }
 
   let lastError;
@@ -247,7 +236,8 @@ export const generateWithGemini = async (prompt, maxOutputTokens = 256, options 
           /blocked|safety/i.test(message || "") ||
           /Contenu bloqu[eé]/i.test(error?.message || "");
 
-        if (isNotFound || isBlocked) {
+        if (isBlocked) throw error;
+        if (isNotFound) {
           if (attempt >= maxAttemptsPerModel && !unavailableModels.includes(model)) {
             unavailableModels.push(model);
           }
@@ -300,9 +290,9 @@ export const streamWithGemini = async (prompt, onChunk, maxOutputTokens = 900) =
   const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
   if (!GEMINI_API_KEY) return null;
 
-  const model = process.env.GEMINI_STREAM_MODEL || 'models/gemini-2.0-flash-lite';
+  const model = normalizeModel(process.env.GEMINI_STREAM_MODEL || process.env.GEMINI_MODEL || DEFAULT_MODEL);
   const url =
-    `https://generativelanguage.googleapis.com/v1/${model}:streamGenerateContent` +
+    `https://generativelanguage.googleapis.com/v1beta/${model}:streamGenerateContent` +
     `?key=${GEMINI_API_KEY}&alt=sse`;
 
   try {
@@ -310,13 +300,7 @@ export const streamWithGemini = async (prompt, onChunk, maxOutputTokens = 900) =
       url,
       {
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { maxOutputTokens, temperature: 0.2 },
-        safetySettings: [
-          { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
-          { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
-          { category: 'HARM_CATEGORY_SEXUAL_CONTENT', threshold: 'BLOCK_NONE' },
-          { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
-        ],
+        generationConfig: { maxOutputTokens, ...samplingConfig(model, 0.2) },
       },
       {
         headers: { 'Content-Type': 'application/json' },
@@ -327,19 +311,20 @@ export const streamWithGemini = async (prompt, onChunk, maxOutputTokens = 900) =
 
     let fullText = '';
     let buffer = '';
+    const decoder = new StringDecoder('utf8');
 
     await new Promise((resolve, reject) => {
       resp.data.on('data', (raw) => {
-        buffer += raw.toString();
+        buffer += decoder.write(raw);
         const lines = buffer.split('\n');
         buffer = lines.pop(); // keep any partial line for the next chunk
         for (const line of lines) {
-          if (!line.startsWith('data: ')) continue;
-          const json = line.slice(6).trim();
+          if (!line.startsWith('data:')) continue;
+          const json = line.slice(5).trim();
           if (!json || json === '[DONE]') continue;
           try {
             const parsed = JSON.parse(json);
-            const text = parsed?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+            const text = (parsed?.candidates?.[0]?.content?.parts || []).filter(part => !part.thought).map(part => part.text || '').join('');
             if (text) {
               fullText += text;
               onChunk(fullText);

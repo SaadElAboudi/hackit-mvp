@@ -11,6 +11,8 @@ import mongoose from 'mongoose';
 import morgan from 'morgan';
 
 import { issueSession, requestIdentity, validateSessionConfiguration } from './services/session.js';
+import { registerAccount, loginAccount, recoverAccount, authenticateToken, authenticateAccountRequest } from './services/accounts.js';
+import { disconnectUserSockets } from './services/roomWS.js';
 import { getFeatureFlags } from './config/featureFlags.js';
 import Room from './models/Room.js';
 import roomsRouter from './routes/rooms.js';
@@ -42,6 +44,8 @@ function mapStatusToErrorCode(statusCode) {
 }
 
 const app = express();
+// Enable only behind the known single-hop hosting proxy. Direct dev servers do not trust forwarded IPs.
+app.set('trust proxy', process.env.TRUST_PROXY === '1' ? 1 : false);
 // CORS middleware at the very top
 // Restrict CORS in production, allow all in dev
 app.use(cors({
@@ -190,11 +194,45 @@ app.post('/api/session', async (req, res) => {
   if (!limit.allowed) return res.status(429).json({ error: 'Too many sessions' });
   try {
     const bearer = String(req.headers.authorization || '').replace(/^Bearer /, '');
+    if (bearer) await authenticateToken(bearer);
     res.setHeader('Cache-Control', 'no-store');
     return res.json({ ok: true, ...issueSession(bearer || undefined) });
   } catch {
     return res.status(401).json({ error: 'Session expired. Start a new session.', code: 'SESSION_EXPIRED' });
   }
+});
+for (const [action, handler] of Object.entries({ register: registerAccount, login: loginAccount, recover: recoverAccount })) {
+  app.post(`/api/accounts/${action}`, async (req, res, next) => {
+    if (mongoose.connection.readyState !== 1) return res.status(503).json({ error: 'Connexion au stockage indisponible.' });
+    const limit = await checkRateLimit(`account:${action}:${req.ip}`, action === 'login' ? 10 : 5);
+    if (!limit.allowed) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans une minute.' });
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const token = String(req.headers.authorization || '').replace(/^Bearer /, '');
+      const result = await handler(req.body, token);
+      if (action === 'recover' || action === 'register') disconnectUserSockets(result.userId);
+      return res.status(action === 'register' ? 201 : 200).json({ ok: true, ...result });
+    } catch (error) { next(error); }
+  });
+}
+app.patch('/api/accounts/profile', authenticateAccountRequest, async (req, res, next) => {
+  try {
+    const name = typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '';
+    if (name.length < 2 || name.length > 80) return res.status(400).json({ error: 'Le nom doit contenir de 2 à 80 caractères.' });
+    const { default: Account } = await import('./models/Account.js');
+    const account = await Account.findOneAndUpdate({ userId: req.userId }, { $set: { displayName: name } }, { new: true, runValidators: true });
+    if (!account) return res.status(404).json({ error: 'Compte introuvable.' });
+    await Room.updateMany({ 'members.userId': req.userId }, { $set: { 'members.$[member].displayName': name } }, { arrayFilters: [{ 'member.userId': req.userId }] });
+    res.json({ ok: true, displayName: name });
+  } catch (error) { next(error); }
+});
+app.post('/api/accounts/logout-all', authenticateAccountRequest, async (req, res, next) => {
+  try {
+    const { default: Account } = await import('./models/Account.js');
+    await Account.updateOne({ userId: req.userId }, { $inc: { sessionVersion: 1 } });
+    disconnectUserSockets(req.userId);
+    res.json({ ok: true });
+  } catch (error) { next(error); }
 });
 app.get('/api/me', (req, res) => {
   return res.json({
@@ -240,7 +278,7 @@ app.get('/api/feature-flags', (_req, res) => {
 const USE_GEMINI_ENV = (process.env.USE_GEMINI || "false") === "true";
 const USE_GEMINI_REFORMULATION = (process.env.USE_GEMINI_REFORMULATION || "false") === "true";
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "models/gemini-2.0-flash-lite";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "models/gemini-3.5-flash-lite";
 const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS || "20000");
 let GEMINI_OPERATIONAL = true; // set to false after first hard failure
 // Circuit breaker state for Gemini
@@ -1322,8 +1360,8 @@ async function generateWithGemini(prompt, maxOutputTokens = 256, options = {}) {
     // If NOT_FOUND: try a known accessible lite model explicitly once
     if (status === 404 && allowModelFallback) {
       const fallbackModels = [
-        'models/gemini-2.0-flash-lite',
-        'models/gemini-1.5-flash',
+        'models/gemini-3.5-flash-lite',
+        'models/gemini-3.5-flash-lite',
       ];
 
       for (const fallbackModel of fallbackModels) {
@@ -2209,13 +2247,13 @@ if (shouldConnectMongo) {
 }
 
 // Mount rooms router.
-app.use('/api/rooms', roomsRouter);
+app.use('/api/rooms', authenticateAccountRequest, roomsRouter);
 
 // ── Personal AI copilot ────────────────────────────────────────────────────────
 // POST /api/ai/chat — proxies the user's conversation to Gemini using the
 // server-side GEMINI_API_KEY. No key is ever stored or transmitted by the client.
 // Uses gemini-2.0-flash-lite (30 RPM free tier) with up to 2 retries on 429.
-app.post('/api/ai/chat', async (req, res) => {
+app.post('/api/ai/chat', authenticateAccountRequest, async (req, res) => {
   try {
     let userId;
     try { userId = requestIdentity(req); } catch { return res.status(401).json({ error: 'Session required' }); }
@@ -2261,7 +2299,7 @@ app.post('/api/ai/chat', async (req, res) => {
       .join('\n\n');
 
     const reply = await generateWithGemini(prompt, 1024, {
-      model: 'models/gemini-2.0-flash-lite',
+      model: 'models/gemini-3.5-flash-lite',
       temperature: 0.55,
       systemInstruction: String(systemPrompt || '').trim(),
     });

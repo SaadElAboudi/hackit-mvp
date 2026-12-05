@@ -35,7 +35,8 @@
 import Room from '../models/Room.js';
 import { observeWsFanout } from '../utils/observability.js';
 
-import { verifySession, legacyIdentityAllowed } from './session.js';
+import { legacyIdentityAllowed } from './session.js';
+import { authenticateToken } from './accounts.js';
 
 /** @type {Map<string, Set<WebSocket>>} roomId → active sockets */
 const rooms = new Map();
@@ -81,9 +82,17 @@ export function handleRoomConnection(ws, req) {
           ws.close(4003, 'Access denied');
         });
         break;
-      case 'ping':
-        _send(ws, { type: 'pong' });
+      case 'ping': {
+        const info = meta.get(ws);
+        if (info?.token) {
+          void authenticateToken(info.token).then(async () => {
+            const room = await Room.findById(roomId).select('members').lean();
+            if (!room?.members?.some(member => member.userId === info.userId)) throw new Error('Membership revoked');
+            _send(ws, { type: 'pong' });
+          }).catch(() => { _leave(ws); ws.close(4003, 'Session or membership revoked'); });
+        } else { _send(ws, { type: 'pong' }); }
         break;
+      }
       default:
         _send(ws, { type: 'error', reason: `Unknown type: ${msg.type}` });
     }
@@ -100,9 +109,10 @@ async function _handleJoin(ws, roomId, msg) {
   const state = meta.get(ws);
   if (!state || state.joining || state.userId) return;
   state.joining = true;
-  let userId;
+  let userId, claims;
   try {
-    userId = legacyIdentityAllowed() ? msg.userId : verifySession(msg.token);
+    claims = legacyIdentityAllowed() ? null : await authenticateToken(msg.token);
+    userId = claims ? claims.sub : msg.userId;
     if (!legacyIdentityAllowed()) {
       const room = await Room.findById(roomId).select('members').lean();
       if (!room?.members?.some(member => member.userId === userId)) throw new Error('Not a member');
@@ -119,7 +129,9 @@ async function _handleJoin(ws, roomId, msg) {
     return;
   }
 
-  meta.set(ws, { roomId, userId });
+  const expiryTimer = claims ? setTimeout(() => { _leave(ws); ws.close(4003, 'Session expired'); }, Math.max(1, Math.min(2147483647, claims.exp * 1000 - Date.now()))) : null;
+  expiryTimer?.unref();
+  meta.set(ws, { roomId, userId, token: claims ? msg.token : null, expiryTimer });
 
   if (!rooms.has(roomId)) rooms.set(roomId, new Set());
   rooms.get(roomId).add(ws);
@@ -132,6 +144,7 @@ function _leave(ws) {
   const info = meta.get(ws);
   if (!info) return;
   const { roomId } = info;
+  if (info.expiryTimer) clearTimeout(info.expiryTimer);
   rooms.get(roomId)?.delete(ws);
   if (rooms.get(roomId)?.size === 0) rooms.delete(roomId);
   _broadcastPresence(roomId);
@@ -281,4 +294,8 @@ export function disconnectRoomUser(roomId, userId) {
     _leave(ws);
     ws.close(4003, 'Membership revoked');
   }
+}
+
+export function disconnectUserSockets(userId) {
+  for (const roomId of [...rooms.keys()]) disconnectRoomUser(roomId, userId);
 }

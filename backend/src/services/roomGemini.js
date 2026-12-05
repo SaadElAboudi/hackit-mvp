@@ -15,7 +15,7 @@ import { broadcastRoomMessage, broadcastRoomTyping } from './roomWS.js';
 import { generateWithGemini } from './gemini.js';
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'models/gemini-2.0-flash-lite';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'models/gemini-3.5-flash-lite';
 const GEMINI_TIMEOUT_MS = parseInt(process.env.GEMINI_TIMEOUT_MS || '30000', 10);
 const MAX_HISTORY = 20;
 
